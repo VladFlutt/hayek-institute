@@ -11,6 +11,55 @@ import { READING_NOTE_EN, TWELVE_RULES_GUIDES_EN } from './twelve-rules-en'
 
 const payload = await getPayload({ config })
 
+// Private recordings are supplied to this server-side seed, never committed to Git.
+async function importPhilosophyRecordings(raw: string) {
+  const recordings = JSON.parse(raw) as Record<string, unknown> | null
+  const entries = [7, 8, 9, 10].flatMap((number) =>
+    (['lecture', 'seminar'] as const).map((kind) => ({ number, kind, slug: `${kind}-${number}` })),
+  )
+  const youtube = /^https:\/\/(?:www\.youtube\.com\/watch\?v=|youtu\.be\/)[\w-]{11}$/
+  const validated = entries.map((entry) => {
+    const url = recordings?.[entry.slug]
+    if (typeof url !== 'string' || !youtube.test(url)) {
+      throw new Error(`Invalid or missing philosophy recording: ${entry.slug}`)
+    }
+    return { ...entry, url }
+  })
+  const course = (await payload.find({
+    collection: 'courses', where: { slug: { equals: 'history-of-philosophy' } },
+    limit: 1, depth: 0, overrideAccess: true,
+  })).docs[0]
+  if (!course) throw new Error('History of philosophy course not found')
+
+  let added = 0
+  for (const { number, kind, slug, url } of validated) {
+    const existing = await payload.find({
+      collection: 'lessons', where: { and: [{ course: { equals: course.id } }, { slug: { equals: slug } }] },
+      limit: 1, depth: 0, draft: true, overrideAccess: true,
+    })
+    if (existing.docs.length) continue
+    const seminar = kind === 'seminar'
+    const lesson = await payload.create({
+      collection: 'lessons', locale: 'ru', overrideAccess: true, depth: 0,
+      data: {
+        course: course.id, kind, number, slug, order: number * 2 + Number(seminar),
+        free: false, title: `${seminar ? 'Семинар' : 'Лекция'} ${number}`,
+        youtubeUrl: url, _status: 'published',
+      },
+    })
+    await payload.update({
+      collection: 'lessons', id: lesson.id, locale: 'en', overrideAccess: true, depth: 0,
+      data: { title: `${seminar ? 'Seminar' : 'Lecture'} ${number}`, _status: 'published' },
+    })
+    added++
+  }
+  payload.logger.info(`Content: ${added} history of philosophy recordings added`)
+}
+
+if (process.env.HAYEK_PHILOSOPHY_RECORDINGS_2026) {
+  await importPhilosophyRecordings(process.env.HAYEK_PHILOSOPHY_RECORDINGS_2026)
+}
+
 let described = 0
 for (const [slug, t] of Object.entries(COURSE_TEXTS)) {
   const c = (await payload.find({ collection: 'courses', where: { slug: { equals: slug } }, limit: 1, depth: 0, locale: 'ru', overrideAccess: true, draft: true })).docs[0]
