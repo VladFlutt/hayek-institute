@@ -1,3 +1,4 @@
+import { cache } from 'react'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { Cover } from '@/components/Cover'
@@ -10,25 +11,32 @@ import type { Lesson } from '@/payload-types'
 
 export const dynamic = 'force-dynamic'
 
+const getCourse = cache(async (locale: Locale, slug: string) => {
+  const payload = await getPayloadClient()
+  const { docs } = await payload.find({
+    collection: 'courses', locale, where: { slug: { equals: slug } },
+    limit: 1, depth: 1, overrideAccess: false,
+  })
+  return docs[0]
+})
+
 export async function generateMetadata({ params }: { params: Promise<{ locale: Locale; course: string }> }) {
   const { locale, course } = await params
-  const payload = await getPayloadClient()
-  const { docs } = await payload.find({ collection: 'courses', locale, where: { slug: { equals: course } }, limit: 1, depth: 0 })
-  return { title: docs[0]?.title, description: docs[0]?.tagline }
+  const data = await getCourse(locale, course)
+  return { title: data?.title, description: data?.tagline }
 }
 
 export default async function CoursePage({ params }: { params: Promise<{ locale: Locale; course: string }> }) {
   const { locale, course: slug } = await params
   const t = getDict(locale)
   const payload = await getPayloadClient()
-  const user = await getUser()
-  const { docs } = await payload.find({ collection: 'courses', locale, where: { slug: { equals: slug } }, limit: 1, depth: 1 })
-  const course = docs[0]
+  const [user, course] = await Promise.all([getUser(), getCourse(locale, slug)])
   if (!course) notFound()
 
   const [lessons, resources] = await Promise.all([
     payload.find({
       collection: 'lessons',
+      overrideAccess: false,
       locale,
       where: { course: { equals: course.id } },
       sort: 'order',

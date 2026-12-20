@@ -1,25 +1,16 @@
+import { getCatalog } from '@/lib/catalog'
 import Link from 'next/link'
 import { Cover } from '@/components/Cover'
 import { RedeemForm } from '@/components/RedeemForm'
 import { getDict, type Locale } from '@/i18n/dict'
-import { getPayloadClient, getUser } from '@/lib/server'
+import { getUser } from '@/lib/server'
 
 export const dynamic = 'force-dynamic'
 
 export default async function Home({ params }: { params: Promise<{ locale: Locale }> }) {
   const { locale } = await params
   const t = getDict(locale)
-  const payload = await getPayloadClient()
-  const user = await getUser()
-  const [levels, courses] = await Promise.all([
-    payload.find({ collection: 'levels', locale, sort: 'order', limit: 20, depth: 1 }),
-    payload.find({ collection: 'courses', locale, sort: 'order', limit: 100, depth: 1, select: { title: true, slug: true, tagline: true, level: true, year: true, cover: true } }),
-  ])
-  const counts = Object.fromEntries(
-    await Promise.all(
-      courses.docs.map(async (c) => [c.id, (await payload.count({ collection: 'lessons', where: { course: { equals: c.id } } })).totalDocs]),
-    ),
-  )
+  const [user, { levels, courses, counts }] = await Promise.all([getUser(), getCatalog(locale)])
   const first = courses.docs.find((c) => c.slug === 'aristotle-logic')
   const heroLevel = levels.docs.find((l) => l.cover)
 
@@ -73,7 +64,7 @@ export default async function Home({ params }: { params: Promise<{ locale: Local
                         <h4>{c.title}</h4>
                         <p>{c.tagline}</p>
                         <div className="meta">
-                          <span>{counts[c.id]} {t.course.lessons}</span>
+                          <span>{counts[c.id] ?? 0} {t.course.lessons}</span>
                           {c.year ? <span>{c.year}</span> : null}
                           <span className="tag gold">{c.slug === 'aristotle-logic' ? t.course.free : `1 ${t.kinds.lecture.toLowerCase()} — ${t.course.free}`}</span>
                         </div>

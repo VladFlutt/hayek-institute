@@ -1,3 +1,5 @@
+import { cache } from 'react'
+import { getLessonNavigation } from '@/lib/catalog'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { LockIcon } from '@/components/Logo'
@@ -12,10 +14,15 @@ export const dynamic = 'force-dynamic'
 
 type P = { params: Promise<{ locale: Locale; course: string; lesson: string }> }
 
-async function load({ locale, course, lesson }: { locale: Locale; course: string; lesson: string }) {
+const load = cache(async (locale: Locale, course: string, lesson: string) => {
   const payload = await getPayloadClient()
-  const user = await getUser()
-  const c = await payload.find({ collection: 'courses', locale, where: { slug: { equals: course } }, limit: 1, depth: 0 })
+  const [user, c] = await Promise.all([
+    getUser(),
+    payload.find({
+      collection: 'courses', locale, where: { slug: { equals: course } },
+      limit: 1, depth: 0, overrideAccess: false, select: { slug: true, title: true },
+    }),
+  ])
   const courseDoc = c.docs[0]
   if (!courseDoc) return null
   const l = await payload.find({
@@ -29,12 +36,12 @@ async function load({ locale, course, lesson }: { locale: Locale; course: string
   })
   const lessonDoc = l.docs[0]
   if (!lessonDoc) return null
-  return { payload, user, courseDoc, lessonDoc }
-}
+  return { user, courseDoc, lessonDoc }
+})
 
 export async function generateMetadata({ params }: P) {
   const p = await params
-  const data = await load(p)
+  const data = await load(p.locale, p.course, p.lesson)
   return { title: data ? `${data.lessonDoc.title} · ${data.courseDoc.title}` : undefined }
 }
 
@@ -42,23 +49,15 @@ export default async function LessonPage({ params }: P) {
   const p = await params
   const { locale } = p
   const t = getDict(locale)
-  const data = await load(p)
+  const data = await load(p.locale, p.course, p.lesson)
   if (!data) notFound()
-  const { payload, user, courseDoc: course, lessonDoc: lesson } = data
+  const { user, courseDoc: course, lessonDoc: lesson } = data
   const open = canOpenLesson(user as never, { free: lesson.free, course: course.id })
 
-  const siblings = await payload.find({
-    collection: 'lessons',
-    locale,
-    where: { course: { equals: course.id } },
-    sort: 'order',
-    limit: 300,
-    depth: 0,
-    select: { title: true, slug: true },
-  })
-  const idx = siblings.docs.findIndex((s) => s.id === lesson.id)
-  const prev = idx > 0 ? siblings.docs[idx - 1] : null
-  const next = idx >= 0 && idx < siblings.docs.length - 1 ? siblings.docs[idx + 1] : null
+  const siblings = await getLessonNavigation(locale, course.id)
+  const idx = siblings.findIndex((s) => s.id === lesson.id)
+  const prev = idx > 0 ? siblings[idx - 1] : null
+  const next = idx >= 0 && idx < siblings.length - 1 ? siblings[idx + 1] : null
   const vid = open ? youtubeId(lesson.youtubeUrl) : null
   const base = `/${locale}/courses/${course.slug}`
 
